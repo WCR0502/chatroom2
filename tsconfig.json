@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "module": "node16",
+    "target": "es2020",
+    "moduleResolution": "node16",
+    "types": ["node"],
+    "outDir": "./dist",
+    "rootDir": "./src",
+    "strict": true,
+  },
+  "include": ["src/**/*"],
+  "ts-node": {
+    "files": true
+  }
+}
