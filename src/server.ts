@@ -1,76 +1,229 @@
-import * as net from 'net'
-//import { broadcast } from 'node:stream/iter';
-const clients: Map<net.Socket,string> = new Map();
-// let userCount = 0;
-const server = net.createServer((socket)=>{
-    // userCount++;
-    let username = ``;
-    // const username = `用户${userCount}`;
-    // clients.set(socket, username);
-    console.log(`新连接来自：(${socket.remoteAddress}:${socket.remotePort})`);
-    socket.write(`请输入昵称：\n`);
-    socket.on(`data`,(data) => {
-        const message = data.toString().trim();
-        if(!message) return;
-        
-        if(!username) {
-            if(message.startsWith(`/`)) {
-                socket.write(`npc；请不要以 / 作为姓名开头，请重新命名\n`);
-                return;
-            }
-            const newName = message;
-            if ([...clients.values()].includes(newName)) {
-                socket.write('系统: 该昵称已被使用，请换一个：\n');
-                return;
-            }
-            username = newName;
-            clients.set(socket, username);
-            console.log(`${username}加入聊天`)
-            socket.write(`npc:欢迎您加入聊天室\n`);
-            broadcast(`${username}加入了聊天室`, socket);
-            return;
-        }
-        if(message === `/list`||message ===`/user`) {
-            const userList = [...clients.values()].join(`,`);
-            socket.write(`在线用户共${clients.size}人：${userList}\n`);
-            return;
-        }
-        if (message === '/help') {
-            socket.write('系统: 可用命令：\n');
-            socket.write('  /list  或 /users  - 查看在线用户\n');
-            socket.write('  /help            - 显示帮助\n');
-            return;
-        }
-        console.log(`${username} 说：${message}`);
-        broadcast(`${username}: ${message}`, socket);
-    })
-    // socket.write(`npc: 欢迎来到聊天室，你的身份是 ${username}\n`)
-    // broadcast(`${username}加入了聊天室`, socket);
-    // socket.on(`data`, (data)=>{
-    //     let message = data.toString().trim();
-    //     if(message) {
-    //         console.log(`${username} 说：${message}`);
-    //         broadcast(`${username}: ${message}`, socket);
-    //     }
-    // });
-    socket.on(`end`, () => {
-        console.log(`${username}断开了连接`);
-        broadcast(`${username}离开了聊天室`, socket);
-        clients.delete(socket);
-    });
-    socket.on(`error`, (err)=> {
-        console.error(`${username}的连接出错`, err.message);
-        clients.delete(socket);
-    });
+import * as net from 'net';
+import * as fs from 'fs';
+import * as path from 'path';
+
+const clients: Map<net.Socket, string> = new Map();
+
+// 用户数据文件路径
+const USER_FILE = path.join(__dirname, 'users.json');
+
+// ============ 用户数据管理 ============
+interface UserRecord {
+  password: string;
+}
+
+function loadUsers(): Record<string, UserRecord> {
+  try {
+    if (fs.existsSync(USER_FILE)) {
+      const data = fs.readFileSync(USER_FILE, 'utf-8');
+      return JSON.parse(data);
+    }
+  } catch (err) {
+    console.error('读取用户文件失败:', err);
+  }
+  return {};
+}
+
+function saveUsers(users: Record<string, UserRecord>): void {
+  fs.writeFileSync(USER_FILE, JSON.stringify(users, null, 2), 'utf-8');
+}
+
+// 初始化用户数据
+const users = loadUsers();
+
+// ============ 服务器 ============
+const server = net.createServer((socket) => {
+  let username = '';
+  let loggedIn = false;  // 是否已登录
+
+  console.log(`新连接来自 ${socket.remoteAddress}:${socket.remotePort}`);
+
+  // 显示欢迎和命令提示
+  showWelcome(socket);
+
+  socket.on('data', (data) => {
+    const message = data.toString().trim();
+    if (!message) return;
+
+    // ====== 未登录状态 ======
+    if (!(socket as any).__loggedIn) {
+      handleUnauthenticated(socket, message);
+      return;
+    }
+
+    // ====== 已登录，正常聊天 ======
+    handleChat(socket, message);
+  });
+
+  // ====== 断开连接 ======
+  socket.on('end', () => {
+    if (username && loggedIn) {
+      console.log(`${username} 离开了聊天室`);
+      broadcast(`系统: ${username} 离开了聊天室`, socket);
+      clients.delete(socket);
+    }
+  });
+
+  socket.on('error', (err) => {
+    console.error(`连接出错:`, err.message);
+    if (username && loggedIn) {
+      broadcast(`系统: ${username} 异常断开了连接`, socket);
+    }
+    clients.delete(socket);
+  });
 });
+
+// ============ 未登录处理 ============
+function handleUnauthenticated(socket: net.Socket, message: string) {
+  // 注册
+  if (message.startsWith('/register ')) {
+    const parts = message.slice(10).split(' ');
+    const newName = parts[0];
+    const password = parts.slice(1).join(' ');
+
+    if (!newName || !password) {
+      socket.write('系统: 用法：/register 用户名 密码\n');
+      return;
+    }
+    if (newName.startsWith('/')) {
+      socket.write('系统: 用户名不能以 / 开头\n');
+      return;
+    }
+    if (users[newName]) {
+      socket.write('系统: 该用户名已被注册\n');
+      return;
+    }
+
+    users[newName] = { password };
+    saveUsers(users);
+    socket.write(`系统: 注册成功！请用 /login ${newName} 你的密码 来登录\n`);
+    return;
+  }
+
+  // 登录
+  if (message.startsWith('/login ')) {
+    const parts = message.slice(7).split(' ');
+    const loginName = parts[0];
+    const password = parts.slice(1).join(' ');
+
+    if (!loginName || !password) {
+      socket.write('系统: 用法：/login 用户名 密码\n');
+      return;
+    }
+
+    const user = users[loginName];
+    if (!user) {
+      socket.write('系统: 该用户不存在\n');
+      return;
+    }
+    if (user.password !== password) {
+      socket.write('系统: 密码错误\n');
+      return;
+    }
+
+    // 检查是否已在线
+    if ([...clients.values()].includes(loginName)) {
+      socket.write('系统: 该账号已在其他地方登录\n');
+      return;
+    }
+
+    // 登录成功
+    (socket as any).__username = loginName;
+    (socket as any).__loggedIn = true;
+    clients.set(socket, loginName);
+
+    socket.write(`系统: 登录成功！欢迎回来，${loginName}！\n`);
+    socket.write('系统: 输入 /help 查看可用命令\n');
+    console.log(`${loginName} 登录了`);
+    broadcast(`系统: ${loginName} 上线了`, socket);
+    return;
+  }
+
+  // 帮助
+  if (message === '/help') {
+    socket.write('系统: 未登录状态下可用命令：\n');
+    socket.write('  /register 用户名 密码  - 注册新账号\n');
+    socket.write('  /login 用户名 密码     - 登录\n');
+    socket.write('  /help                   - 显示帮助\n');
+    return;
+  }
+
+  // 其他
+  socket.write('系统: 请先登录或注册。输入 /help 查看帮助\n');
+}
+
+// ============ 已登录聊天处理 ============
+function handleChat(socket: net.Socket, message: string) {
+  const username = (socket as any).__username;
+
+  // 在线用户列表
+  if (message === '/list' || message === '/users') {
+    const userList = [...clients.values()].join('、');
+    socket.write(`系统: 当前在线用户（${clients.size}人）：${userList}\n`);
+    return;
+  }
+
+  // 帮助
+  if (message === '/help') {
+    socket.write('系统: 可用命令：\n');
+    socket.write('  /list 或 /users         - 查看在线用户\n');
+    socket.write('  /msg 用户名 消息内容    - 私聊某人\n');
+    socket.write('  /help                   - 显示帮助\n');
+    return;
+  }
+
+  // 私聊
+  if (message.startsWith('/msg ')) {
+    const parts = message.slice(5).split(' ');
+    const targetName = parts[0];
+    const privateMsg = parts.slice(1).join(' ');
+
+    if (!privateMsg) {
+      socket.write('系统: 用法：/msg 用户名 消息内容\n');
+      return;
+    }
+    if (targetName === username) {
+      socket.write('系统: 不能私聊自己\n');
+      return;
+    }
+
+    for (const [client, name] of clients) {
+      if (name === targetName) {
+        client.write(`${username}(私聊): ${privateMsg}\n`);
+        socket.write(`你对 ${targetName} 说: ${privateMsg}\n`);
+        return;
+      }
+    }
+    socket.write(`系统: 用户 ${targetName} 不在线\n`);
+    return;
+  }
+
+  // 正常聊天
+  console.log(`${username}: ${message}`);
+  broadcast(`${username}: ${message}`, socket);
+}
+
+// ============ 工具函数 ============
+function showWelcome(socket: net.Socket) {
+  socket.write('========================================\n');
+  socket.write('        欢迎来到 TypeChat 聊天室\n');
+  socket.write('========================================\n');
+  socket.write('请先登录或注册：\n');
+  socket.write('  /register 用户名 密码  - 注册\n');
+  socket.write('  /login 用户名 密码     - 登录\n');
+  socket.write('========================================\n');
+}
+
 function broadcast(message: string, sender: net.Socket) {
-    clients.forEach((name, client) => {
-        if(client !== sender) {
-            client.write(`${message}`);
-        }
-    })
-};
+  clients.forEach((name, client) => {
+    if (client !== sender) {
+      client.write(`${message}\n`);
+    }
+  });
+}
+
+// ============ 启动 ============
 const PORT = 9000;
-server.listen(PORT, ()=> {
-    console.log(`聊天室服务器已启动，监听端口为${PORT}`);
-})
+server.listen(PORT, () => {
+  console.log(`聊天室服务器已启动，监听端口 ${PORT}`);
+});
