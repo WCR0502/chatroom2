@@ -7,7 +7,7 @@ const clients: Map<net.Socket, string> = new Map();
 // 用户数据文件路径
 const USER_FILE = path.join(__dirname, 'users.json');
 
-// ============ 用户数据管理 ============
+//  用户数据管理 
 interface UserRecord {
   password: string;
 }
@@ -31,7 +31,7 @@ function saveUsers(users: Record<string, UserRecord>): void {
 // 初始化用户数据
 const users = loadUsers();
 
-// ============ 服务器 ============
+//  服务器 
 const server = net.createServer((socket) => {
   (socket as any).__username = '';
   (socket as any).__loggedIn = false;
@@ -44,17 +44,17 @@ const server = net.createServer((socket) => {
     const message = data.toString().trim();
     if (!message) return;
 
-    // ====== 未登录状态 ======
+    //  未登录状态 
     if (!(socket as any).__loggedIn) {
       handleUnauthenticated(socket, message);
       return;
     }
 
-    // ====== 已登录，正常聊天 ======
+    //  已登录，正常聊天 
     handleChat(socket, message);
   });
 
-  // ====== 断开连接 ======
+  //  断开连接 
   socket.on('end', () => {
     const username = (socket as any).__username;
     const loggedIn = (socket as any).__loggedIn;
@@ -76,7 +76,7 @@ const server = net.createServer((socket) => {
   });
 });
 
-// ============ 未登录处理 ============
+// 未登录处理
 function handleUnauthenticated(socket: net.Socket, message: string) {
   // 注册
   if (message.startsWith('/register ')) {
@@ -206,7 +206,7 @@ function handleChat(socket: net.Socket, message: string) {
   broadcast(`${username}: ${message}`, socket);
 }
 
-// ============ 工具函数 ============
+// 工具函数 
 function showWelcome(socket: net.Socket) {
   socket.write('========================================\n');
   socket.write('        欢迎来到 TypeChat 聊天室\n');
@@ -225,7 +225,7 @@ function broadcast(message: string, sender: net.Socket) {
   });
 }
 
-// ============ 启动 ============
+//  启动 
 const PORT = 9000;
 server.listen(PORT, () => {
   console.log(`聊天室服务器已启动，监听端口 ${PORT}`);

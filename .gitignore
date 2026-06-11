@@ -2,7 +2,7 @@
 node_modules/
 
 # TS 编译输出目录
-dist/
+
 
 # 日志文件
 *.log
