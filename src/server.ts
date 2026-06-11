@@ -1,7 +1,7 @@
 import * as net from 'net';
 import * as fs from 'fs';
 import * as path from 'path';
-
+//Map映射表，储存谁在线
 const clients: Map<net.Socket, string> = new Map();
 
 // 用户数据文件路径
@@ -33,9 +33,8 @@ const users = loadUsers();
 
 // ============ 服务器 ============
 const server = net.createServer((socket) => {
-  let username = '';
-  let loggedIn = false;  // 是否已登录
-
+  (socket as any).__username = '';
+  (socket as any).__loggedIn = false;
   console.log(`新连接来自 ${socket.remoteAddress}:${socket.remotePort}`);
 
   // 显示欢迎和命令提示
@@ -57,6 +56,8 @@ const server = net.createServer((socket) => {
 
   // ====== 断开连接 ======
   socket.on('end', () => {
+    const username = (socket as any).__username;
+    const loggedIn = (socket as any).__loggedIn;
     if (username && loggedIn) {
       console.log(`${username} 离开了聊天室`);
       broadcast(`系统: ${username} 离开了聊天室`, socket);
@@ -65,6 +66,8 @@ const server = net.createServer((socket) => {
   });
 
   socket.on('error', (err) => {
+    const username = (socket as any).__username;
+    const loggedIn = (socket as any).__loggedIn;
     console.error(`连接出错:`, err.message);
     if (username && loggedIn) {
       broadcast(`系统: ${username} 异常断开了连接`, socket);
